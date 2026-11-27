@@ -1,0 +1,8 @@
+# HP Scanjet 200 (03f0:1c05)
+#
+# On the Proxmox HOST, for an unprivileged LXC whose root maps to host uid 100000:
+#   only container-root gets the device, nobody else on the host.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="03f0", ATTR{idProduct}=="1c05", OWNER="100000", MODE="0600"
+#
+# Inside a VM / bare metal instead: give the "scanner" group access.
+# SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="03f0", ATTR{idProduct}=="1c05", GROUP="scanner", MODE="0660"

@@ -1,0 +1,11 @@
+# /etc/scanjet200.conf — read by scan-to-paperless
+
+# Default scan options (gray at 300 dpi is ideal for OCR, small files)
+SCAN_OPTS="--dpi 300 --mode gray"
+
+# Option A: Paperless consume folder, bind-mounted into this container
+PAPERLESS_CONSUME_DIR=/mnt/paperless-consume
+
+# Option B: REST API (comment out option A)
+# PAPERLESS_URL=http://paperless.lan:8000
+# PAPERLESS_TOKEN=put-the-api-token-here
