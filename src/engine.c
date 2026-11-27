@@ -168,15 +168,17 @@ int sj_scan(const sj_scan_options *o, sj_scan_result *r)
     int rc = 0;
     int started = 0;
 
-    if (sj_ensure_home() != 0) {
+    if (sj_ensure_home() != 0 || sj_cancel_requested) {
         rc = -2;
         goto done;
     }
+    /* Park even if the replay fails part-way: as upstream's defer does, since
+     * some of the ops may already have reached the motor. */
+    started = 1;
     if (sj_program_run_init(mode, line_count, feed, o->lamp_off, sj_verbose >= 2) != 0) {
         rc = -1;
         goto done;
     }
-    started = 1;
 
     int w = wait_for_image_data(15);
     if (w == -2) {

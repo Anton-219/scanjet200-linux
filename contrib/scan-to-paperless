@@ -46,9 +46,11 @@ if [ -n "${PAPERLESS_CONSUME_DIR:-}" ]; then
     mv "$PAPERLESS_CONSUME_DIR/.$name.part" "$PAPERLESS_CONSUME_DIR/$name"
     echo "→ $PAPERLESS_CONSUME_DIR/$name"
 elif [ -n "${PAPERLESS_URL:-}" ] && [ -n "${PAPERLESS_TOKEN:-}" ]; then
-    args=(-fsS -H "Authorization: Token $PAPERLESS_TOKEN" -F "document=@$work/$name")
+    args=(-fsS -F "document=@$work/$name")
     [ -n "$title" ] && args+=(--form-string "title=$title")
-    task=$(curl "${args[@]}" "${PAPERLESS_URL%/}/api/documents/post_document/")
+    # header from a file descriptor: the token never shows up in ps / /proc/*/cmdline
+    task=$(curl -H @<(printf 'Authorization: Token %s\n' "$PAPERLESS_TOKEN") "${args[@]}" \
+        "${PAPERLESS_URL%/}/api/documents/post_document/")
     echo "→ Paperless task $task"
 else
     mkdir -p "${SCAN_OUTPUT_DIR:-$HOME/scans}"

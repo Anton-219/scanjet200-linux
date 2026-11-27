@@ -1,4 +1,5 @@
 # /etc/scanjet200.conf — read by scan-to-paperless
+# Holds the API token if you use option B: chmod 600 /etc/scanjet200.conf
 
 # Default scan options (gray at 300 dpi is ideal for OCR, small files)
 SCAN_OPTS="--dpi 300 --mode gray"
