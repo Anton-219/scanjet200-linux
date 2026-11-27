@@ -21,6 +21,7 @@ int sj_trace = 0;
 volatile sig_atomic_t sj_cancel_requested = 0;
 
 static char g_err[512];
+static sj_errcode g_code = SJ_OK;
 
 void sj_set_error(const char *fmt, ...)
 {
@@ -28,9 +29,91 @@ void sj_set_error(const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(g_err, sizeof(g_err), fmt, ap);
     va_end(ap);
+    g_code = SJ_E_FAILED;
+}
+
+void sj_fail(sj_errcode code, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(g_err, sizeof(g_err), fmt, ap);
+    va_end(ap);
+    g_code = code;
+}
+
+void sj_wrap_error(const char *fmt, ...)
+{
+    char prefix[256], old[sizeof(g_err)];
+    snprintf(old, sizeof(old), "%s", g_err);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(prefix, sizeof(prefix), fmt, ap);
+    va_end(ap);
+    char joined[sizeof(prefix) + sizeof(old) + 2];
+    snprintf(joined, sizeof(joined), "%s: %s", prefix, old);
+    size_t n = strlen(joined);
+    if (n >= sizeof(g_err)) n = sizeof(g_err) - 1; /* truncate */
+    memcpy(g_err, joined, n);
+    g_err[n] = 0;
 }
 
 const char *sj_error(void) { return g_err; }
+sj_errcode sj_error_code(void) { return g_code; }
+
+const char *sj_error_name(sj_errcode code)
+{
+    switch (code) {
+    case SJ_OK: return "ok";
+    case SJ_E_USAGE: return "usage";
+    case SJ_E_NOT_FOUND: return "not_found";
+    case SJ_E_BUSY: return "busy";
+    case SJ_E_PERMISSION: return "permission";
+    case SJ_E_DEVICE: return "device";
+    case SJ_E_CANCELLED: return "cancelled";
+    default: return "failed";
+    }
+}
+
+/* ---------- JSON lines ---------- */
+
+int sj_json = 0;
+const char *sj_progress_step = NULL;
+
+void sj_json_str(FILE *f, const char *s)
+{
+    fputc('"', f);
+    for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) {
+        if (*p == '"' || *p == '\\') fprintf(f, "\\%c", *p);
+        else if (*p == '\n') fputs("\\n", f);
+        else if (*p < 0x20) fprintf(f, "\\u%04x", *p);
+        else fputc(*p, f);
+    }
+    fputc('"', f);
+}
+
+void sj_progress(const char *phase, double percent, double eta_s)
+{
+    static const char *last_phase = NULL;
+    static const char *last_step = NULL;
+    static int last_pct = -2;
+    if (!sj_json) return;
+    int pct = percent < 0 ? -1 : (int)(percent > 100 ? 100 : percent);
+    if (phase == last_phase && sj_progress_step == last_step && pct == last_pct) return;
+    last_phase = phase;
+    last_step = sj_progress_step;
+    last_pct = pct;
+    fputs("{\"event\":\"progress\"", stdout);
+    if (sj_progress_step) {
+        fputs(",\"step\":", stdout);
+        sj_json_str(stdout, sj_progress_step);
+    }
+    fputs(",\"phase\":", stdout);
+    sj_json_str(stdout, phase);
+    if (pct >= 0) printf(",\"percent\":%d", pct);
+    if (eta_s >= 0) printf(",\"eta_s\":%.0f", eta_s);
+    fputs("}\n", stdout);
+    fflush(stdout);
+}
 
 void sj_log(const char *fmt, ...)
 {
@@ -84,7 +167,7 @@ int sj_choose_mode(int output_dpi, const sj_mode **mode, int *scale)
     for (size_t i = 0; i < sizeof(k_user_dpi) / sizeof(k_user_dpi[0]); i++)
         if (k_user_dpi[i] == output_dpi) allowed = 1;
     if (!allowed) {
-        sj_set_error("dpi %d is not supported, available: 75, 100, 150, 200, 300, 600, 1200, 2400",
+        sj_fail(SJ_E_USAGE, "dpi %d is not supported, available: 75, 100, 150, 200, 300, 600, 1200, 2400",
                      output_dpi);
         return -1;
     }
@@ -105,7 +188,7 @@ int sj_control_in(uint8_t request, uint16_t value, uint16_t index, uint8_t *data
 {
     int rc = scanjet_usb_control_in(request, value, index, data, length, USB_TIMEOUT_MS);
     if (rc < 0) {
-        sj_set_error("%s", scanjet_usb_last_error());
+        sj_fail(SJ_E_DEVICE, "%s", scanjet_usb_last_error());
         return -1;
     }
     trace_bytes("IN ", request, value, index, data, rc);
@@ -117,7 +200,7 @@ int sj_control_out(uint8_t request, uint16_t value, uint16_t index, const uint8_
     trace_bytes("OUT", request, value, index, data, length);
     int rc = scanjet_usb_control_out(request, value, index, data, length, USB_TIMEOUT_MS);
     if (rc < 0) {
-        sj_set_error("%s", scanjet_usb_last_error());
+        sj_fail(SJ_E_DEVICE, "%s", scanjet_usb_last_error());
         return -1;
     }
     return 0;
@@ -129,7 +212,7 @@ int sj_bulk_write(const uint8_t *data, int length)
     if (sj_trace) fprintf(stderr, "usb BULK OUT len=%d\n", length);
     int rc = scanjet_usb_bulk_out(EP_BULK_OUT, data, length, &n, 4000);
     if (rc != 0) {
-        sj_set_error("%s", scanjet_usb_last_error());
+        sj_fail(SJ_E_DEVICE, "%s", scanjet_usb_last_error());
         return -1;
     }
     return 0;
@@ -143,7 +226,7 @@ int sj_bulk_read(uint8_t *data, int length, int timeout_ms, int *got, int *timed
     *timed_out = rc != 0 && scanjet_usb_is_timeout(rc);
     if (sj_trace) fprintf(stderr, "usb BULK IN want=%d got=%d%s\n", length, n, *timed_out ? " (timeout)" : "");
     if (rc != 0 && !*timed_out) {
-        sj_set_error("%s", scanjet_usb_last_error());
+        sj_fail(SJ_E_DEVICE, "%s", scanjet_usb_last_error());
         return -1;
     }
     return 0;
@@ -159,11 +242,11 @@ int sj_read_reg(uint16_t address, uint8_t *value)
     int rc = sj_control_in(REQ_BUFFER, usb_value, index, buf, 2);
     if (rc < 0) return -1;
     if (rc != 2) {
-        sj_set_error("short reply reading register 0x%02x", address);
+        sj_fail(SJ_E_DEVICE, "short reply reading register 0x%02x", address);
         return -1;
     }
     if (buf[1] != 0x55) {
-        sj_set_error("register 0x%02x: USB status 0x%02x, expected 0x55", address, buf[1]);
+        sj_fail(SJ_E_DEVICE, "register 0x%02x: USB status 0x%02x, expected 0x55", address, buf[1]);
         return -1;
     }
     *value = buf[0];
@@ -194,8 +277,19 @@ int sj_dev_open(void)
         return -1;
     }
     if (scanjet_usb_open() != 0) {
-        sj_set_error("%s — is the scanner connected, and does this user have access to /dev/bus/usb?",
-                     scanjet_usb_last_error());
+        switch (scanjet_usb_last_kind()) {
+        case SCANJET_USB_ERR_NOT_FOUND:
+            sj_fail(SJ_E_NOT_FOUND, "%s — is the scanner connected?", scanjet_usb_last_error());
+            break;
+        case SCANJET_USB_ERR_ACCESS:
+            sj_fail(SJ_E_PERMISSION, "%s — see README, Permissions", scanjet_usb_last_error());
+            break;
+        case SCANJET_USB_ERR_BUSY:
+            sj_fail(SJ_E_BUSY, "%s", scanjet_usb_last_error());
+            break;
+        default:
+            sj_fail(SJ_E_DEVICE, "%s", scanjet_usb_last_error());
+        }
         scanjet_usb_exit();
         return -1;
     }

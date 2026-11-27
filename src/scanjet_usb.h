@@ -57,6 +57,15 @@ int scanjet_usb_interrupt_in(uint8_t endpoint, uint8_t *data, int length,
 
 int scanjet_usb_list_endpoints(ScanjetEndpointInfo *out, int max_count);
 const char *scanjet_usb_last_error(void);
+/* Category of the last error, for callers that map errors to exit codes. */
+enum {
+    SCANJET_USB_OK = 0,
+    SCANJET_USB_ERR_OTHER,
+    SCANJET_USB_ERR_NOT_FOUND,
+    SCANJET_USB_ERR_ACCESS,
+    SCANJET_USB_ERR_BUSY,
+};
+int scanjet_usb_last_kind(void);
 int scanjet_usb_is_timeout(int code);
 
 #ifdef __cplusplus

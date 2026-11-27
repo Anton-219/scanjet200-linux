@@ -49,6 +49,7 @@ int sj_wait_for_home(double timeout_s)
 /* Finish as HP does: drop SCAN, the carriage returns home. */
 static void park_carriage(void)
 {
+    sj_progress("parking", -1, -1);
     for (int i = 0; i < 2; i++) {
         sj_write_reg(0x0a, 0x40);
         sj_write_reg(0x01, 0xc0);
@@ -92,10 +93,12 @@ int sj_ensure_home(void)
     if (sj_read_reg(0x101, &status) != 0 || status == 0) return 0;
     if ((status & 0x08) && !(status & 0x01)) return 0;
     if (status & 0x01) {
+        sj_progress("homing", -1, -1);
         sj_wait_for_home(60);
         return 0;
     }
     sj_log("  carriage not home (0x101=%02x) — dummy pass", status);
+    sj_progress("homing", -1, -1);
     const sj_mode *quick = &sj_modes[0];
     (void)sj_program_run_init(quick, 120, quick->feed_lines, 0, 0);
     (void)wait_for_image_data(10);
@@ -113,7 +116,7 @@ static int read_chunk(uint8_t *buf, int size, int *got)
         if (sj_bulk_read(buf, size, 1000, got, &timed_out) != 0) return -1;
         if (*got > 0 || !timed_out) return 0;
         if (now_s() >= deadline) {
-            sj_set_error("bulk read timed out");
+            sj_fail(SJ_E_DEVICE, "bulk read timed out");
             return -1;
         }
     }
@@ -186,7 +189,7 @@ int sj_scan(const sj_scan_options *o, sj_scan_result *r)
         goto done;
     }
     if (w == 0) {
-        sj_set_error("0x100 never reached 0x33 — the CIS did not start writing DRAM");
+        sj_fail(SJ_E_DEVICE, "0x100 never reached 0x33 — the CIS did not start writing DRAM");
         rc = -1;
         goto done;
     }
@@ -196,6 +199,7 @@ int sj_scan(const sj_scan_options *o, sj_scan_result *r)
     }
 
     double began = now_s(), last = began;
+    sj_progress("capture", 0, mode->seconds_per_page * capture_rows / page_rows);
     while (received < total) {
         w = wait_for_image_data(15);
         if (w == -2) {
@@ -239,11 +243,13 @@ int sj_scan(const sj_scan_options *o, sj_scan_result *r)
         }
         received += got;
         double t = now_s();
+        double frac = (double)received / total;
+        double eta = frac > 0.01 ? (t - began) * (1 - frac) / frac
+                                 : mode->seconds_per_page * capture_rows / page_rows;
+        sj_progress("capture", frac * 100, eta);
         if (t - last > 2 || received >= total) {
             last = t;
-            double frac = (double)received / total;
-            sj_log("  %3.0f%%, about %.0f s left", frac * 100,
-                   frac > 0.01 ? (t - began) * (1 - frac) / frac : mode->seconds_per_page);
+            sj_log("  %3.0f%%, about %.0f s left", frac * 100, eta);
         }
     }
 
@@ -255,8 +261,9 @@ done:
         park_carriage();
     }
     r->received_bytes = received;
+    r->complete = received >= total;
     if (rc == -2) {
-        sj_set_error("cancelled");
+        sj_fail(SJ_E_CANCELLED, "cancelled");
         free(samples);
         unlink(o->raw_path);
         return -1;
@@ -267,7 +274,7 @@ done:
     }
     if (received <= (long)bpl * 3) {
         free(samples);
-        sj_set_error("empty frame: received %ld bytes", received);
+        sj_fail(SJ_E_DEVICE, "empty frame: received %ld bytes", received);
         return -1;
     }
     if (!o->out_path) {
@@ -316,6 +323,7 @@ int sj_calibrate(int dpi, const char *scratch_dir, sj_shading *out)
     sj_scan_result r;
 
     sj_log("dark reference, lamp off");
+    sj_progress_step = "dark";
     o.lamp_off = 1;
     o.height_mm = 20;
     if (sj_scan(&o, &r) != 0) return -1;
@@ -326,11 +334,12 @@ int sj_calibrate(int dpi, const char *scratch_dir, sj_shading *out)
     if (rc != 0) return -1;
     if (sj_cancel_requested) {
         for (int c = 0; c < 3; c++) free(dark[c]);
-        sj_set_error("cancelled");
+        sj_fail(SJ_E_CANCELLED, "cancelled");
         return -1;
     }
 
     sj_log("white reference");
+    sj_progress_step = "white";
     o.lamp_off = 0;
     o.height_mm = 297;
     if (sj_scan(&o, &r) != 0) {

@@ -15,9 +15,28 @@
 static libusb_context *g_ctx = NULL;
 static libusb_device_handle *g_handle = NULL;
 static char g_error[512] = {0};
+static int g_kind = SCANJET_USB_OK;
+
+static int kind_of(int code)
+{
+    switch (code) {
+    case LIBUSB_ERROR_ACCESS: return SCANJET_USB_ERR_ACCESS;
+    case LIBUSB_ERROR_BUSY: return SCANJET_USB_ERR_BUSY;
+    case LIBUSB_ERROR_NO_DEVICE:
+    case LIBUSB_ERROR_NOT_FOUND: return SCANJET_USB_ERR_NOT_FOUND;
+    default: return SCANJET_USB_ERR_OTHER;
+    }
+}
+
+static void set_error_kind(const char *msg, int kind)
+{
+    snprintf(g_error, sizeof(g_error), "%s", msg);
+    g_kind = kind;
+}
 
 static void set_error(const char *fmt, int code)
 {
+    g_kind = kind_of(code);
     if (code != 0) {
         snprintf(g_error, sizeof(g_error), "%s: %s (%d)", fmt, libusb_strerror(code), code);
     } else {
@@ -28,6 +47,11 @@ static void set_error(const char *fmt, int code)
 const char *scanjet_usb_last_error(void)
 {
     return g_error;
+}
+
+int scanjet_usb_last_kind(void)
+{
+    return g_kind;
 }
 
 int scanjet_usb_is_timeout(int code)
@@ -137,7 +161,8 @@ static libusb_device_handle *open_via_devnode(void)
     int fd = open_devnode_fd(&bus, &addr, &err);
     if (fd < 0) {
         if (err == EACCES)
-            set_error("scanner found in /dev/bus/usb but not writable (udev rule / LXC permissions)", 0);
+            set_error_kind("scanner found in /dev/bus/usb but not writable (udev rule / LXC permissions)",
+                           SCANJET_USB_ERR_ACCESS);
         return NULL;
     }
     (void)lseek(fd, 0, SEEK_SET); /* libusb reads the descriptors itself */
@@ -166,6 +191,8 @@ int scanjet_usb_find(ScanjetDeviceInfo *info)
         return -1;
     }
     memset(info, 0, sizeof(*info));
+    g_error[0] = 0;
+    g_kind = SCANJET_USB_OK;
 
     libusb_device **list = NULL;
     ssize_t count = libusb_get_device_list(g_ctx, &list);
@@ -231,8 +258,8 @@ int scanjet_usb_find(ScanjetDeviceInfo *info)
         }
     }
 #endif
-    if (found != 0) {
-        set_error("HP Scanjet 200 not found (03f0:1c05)", 0);
+    if (found != 0 && g_kind != SCANJET_USB_ERR_ACCESS) {
+        set_error_kind("HP Scanjet 200 not found (03f0:1c05)", SCANJET_USB_ERR_NOT_FOUND);
     }
     return found;
 }
@@ -252,6 +279,19 @@ const char *scanjet_usb_info_serial(const ScanjetDeviceInfo *info)
     return info ? info->serial : "";
 }
 
+/* Close a handle that was opened but never claimed (plus a wrapped devnode fd). */
+static void drop_handle(void)
+{
+    libusb_close(g_handle);
+    g_handle = NULL;
+#ifdef __linux__
+    if (g_wrapped_fd >= 0) {
+        close(g_wrapped_fd);
+        g_wrapped_fd = -1;
+    }
+#endif
+}
+
 int scanjet_usb_open(void)
 {
     if (g_handle) {
@@ -264,15 +304,31 @@ int scanjet_usb_open(void)
         }
     }
 
-    g_handle = libusb_open_device_with_vid_pid(g_ctx, SCANJET_VID, SCANJET_PID);
-#ifdef __linux__
-    if (!g_handle) {
-        set_error("cannot open HP Scanjet 200", 0);
-        g_handle = open_via_devnode();
+    /* Like libusb_open_device_with_vid_pid, but keeps libusb_open's error so
+     * "no permission" and "not connected" can be told apart. */
+    int open_rc = LIBUSB_ERROR_NOT_FOUND;
+    libusb_device **list = NULL;
+    ssize_t count = libusb_get_device_list(g_ctx, &list);
+    for (ssize_t i = 0; i < count && !g_handle; i++) {
+        struct libusb_device_descriptor desc;
+        if (libusb_get_device_descriptor(list[i], &desc) != 0) continue;
+        if (desc.idVendor != SCANJET_VID || desc.idProduct != SCANJET_PID) continue;
+        open_rc = libusb_open(list[i], &g_handle);
+        if (open_rc != 0) g_handle = NULL;
     }
+    if (count >= 0) libusb_free_device_list(list, 1);
+    g_error[0] = 0;
+    g_kind = SCANJET_USB_OK;
+#ifdef __linux__
+    if (!g_handle) g_handle = open_via_devnode(); /* sets an error only if it found the scanner */
 #endif
     if (!g_handle) {
-        if (!g_error[0]) set_error("cannot open HP Scanjet 200", 0);
+        if (open_rc == LIBUSB_ERROR_ACCESS)
+            set_error_kind("no permission to open the HP Scanjet 200 (udev rule?)", SCANJET_USB_ERR_ACCESS);
+        else if (!g_error[0] && open_rc == LIBUSB_ERROR_NOT_FOUND)
+            set_error_kind("HP Scanjet 200 not found (03f0:1c05)", SCANJET_USB_ERR_NOT_FOUND);
+        else if (!g_error[0])
+            set_error("cannot open HP Scanjet 200", open_rc);
         return -1;
     }
 
@@ -284,17 +340,18 @@ int scanjet_usb_open(void)
         rc = libusb_set_configuration(g_handle, 1);
         if (rc != 0 && rc != LIBUSB_ERROR_BUSY) {
             set_error("libusb_set_configuration", rc);
-            libusb_close(g_handle);
-            g_handle = NULL;
+            drop_handle();
             return rc;
         }
     }
 
     rc = libusb_claim_interface(g_handle, 0);
     if (rc != 0) {
-        set_error("libusb_claim_interface", rc);
-        libusb_close(g_handle);
-        g_handle = NULL;
+        if (rc == LIBUSB_ERROR_BUSY)
+            set_error_kind("scanner is busy: another process has it open", SCANJET_USB_ERR_BUSY);
+        else
+            set_error("libusb_claim_interface", rc);
+        drop_handle();
         return rc;
     }
     return 0;

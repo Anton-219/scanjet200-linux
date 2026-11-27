@@ -46,6 +46,28 @@ check "no raw scratch left behind" "! ls $OUT/*.raw16 2>/dev/null | grep -q ."
 $BIN -q scan --keep-raw -o "$OUT/keep.png"
 check "--keep-raw keeps the CIS dump" "[ -s $OUT/keep.raw16 ]"
 
+echo "machine interface (--json, exit codes)"
+jsonl() { python3 -I -c 'import json,sys; ev=[json.loads(l) for l in sys.stdin]; print(ev[-1]["event"], ev[-1].get("code", ""), ev[-1].get("complete", ""))'; }
+check "scan --json: stdout is JSON lines ending in done" \
+    "[ \"\$($BIN --json scan --height 30 -o $OUT/j.png 2>/dev/null | jsonl)\" = 'done  True' ]"
+check "status --json reports carriage and calibration" \
+    "$BIN --json status | python3 -I -c 'import json,sys; d=json.load(sys.stdin); assert d[\"carriage_home\"] and d[\"calibrated\"][\"300\"]'"
+expect_exit() { set +e; FAKE_FAIL=$2 $BIN --json scan -o $OUT/x.png >"$OUT/exit.json" 2>/dev/null; local rc=$?; set -e
+    [ "$rc" = "$1" ] && grep -q "\"code\":\"$3\"" "$OUT/exit.json"; }
+check "not connected → exit 3 not_found" "expect_exit 3 not_found not_found"
+check "in use → exit 4 busy" "expect_exit 4 busy busy"
+check "no permission → exit 5 permission" "expect_exit 5 access permission"
+check "bad option → exit 2 usage" "{ $BIN --json scan --mode foo >/dev/null; [ \$? = 2 ]; }"
+check "stream ending early → done with complete=false" \
+    "[ \"\$(FAKE_SHORT=1 $BIN --json scan --height 60 -o $OUT/short.png 2>/dev/null | jsonl)\" = 'done  False' ]"
+FAKE_SPL=5160 $BIN --json scan --dpi 600 -o "$OUT/cancel.png" >"$OUT/cancel.json" 2>/dev/null &
+scan_pid=$!
+timeout 10 bash -c "until grep -q capture $OUT/cancel.json 2>/dev/null; do sleep 0.01; done" || true
+kill -INT "$scan_pid"
+set +e; wait "$scan_pid"; cancel_rc=$?; set -e
+check "SIGINT → parks, exit 130 cancelled, no files left" \
+    "[ $cancel_rc = 130 ] && grep -q '\"phase\":\"parking\"' $OUT/cancel.json && grep -q '\"code\":\"cancelled\"' $OUT/cancel.json && ! ls $OUT/cancel.png $OUT/cancel.raw16 2>/dev/null"
+
 echo "scan-to-pdf"
 if command -v img2pdf >/dev/null; then
     pdf_out=$(SCANJET200="$PWD/$BIN" contrib/scan-to-pdf -o "$OUT/doc.pdf" -- -q --height 40 2>/dev/null </dev/null)

@@ -106,6 +106,13 @@ It prints only the PDF path on stdout and everything else on stderr, so other
 programs can call it. The PDF contains images only; for a searchable text
 layer run e.g. `ocrmypdf` on it afterwards.
 
+## Using it from other programs
+
+`scanjet200 --json …` prints progress, results and errors as JSON lines on
+stdout. Exit codes tell apart "not connected", "busy", "no permission", device
+errors and cancellation, and SIGINT/SIGTERM cancel cleanly with the carriage
+parked. The full contract is in [docs/interface.md](docs/interface.md).
+
 ## Layout
 
 | File | Contents |
@@ -115,7 +122,7 @@ layer run e.g. `ocrmypdf` on it afterwards.
 | `src/program.c` | replays the Windows captures, patching LINCNT, FEEDL and lamp |
 | `src/engine.c` | sequence: carriage home, init, data stream, park, calibrate |
 | `src/decode.c` | un-mirroring, two-point shading, downsampling, sRGB, PNG |
-| `src/main.c` | command line |
+| `src/main.c` | command line, `--json` output, exit codes |
 | `contrib/` | `scan-to-pdf`, udev rules |
 | `tests/fake_usb.c` | simulated scanner for `make test` |
 

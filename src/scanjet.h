@@ -11,11 +11,31 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <signal.h>
+#include <stdio.h>
 
 /* ---------- errors ---------- */
 
+/* Error classes; the value is also the process exit code (docs/interface.md). */
+typedef enum {
+    SJ_OK = 0,
+    SJ_E_FAILED = 1,      /* anything else: files, calibration sheet, installation */
+    SJ_E_USAGE = 2,
+    SJ_E_NOT_FOUND = 3,
+    SJ_E_BUSY = 4,
+    SJ_E_PERMISSION = 5,
+    SJ_E_DEVICE = 6,      /* USB transfer or protocol error while talking to the scanner */
+    SJ_E_CANCELLED = 130,
+} sj_errcode;
+
+/* sets the message and resets the class to SJ_E_FAILED */
 void sj_set_error(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+/* sets message and class */
+void sj_fail(sj_errcode code, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+/* prefixes the current message, keeps the class */
+void sj_wrap_error(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 const char *sj_error(void);
+sj_errcode sj_error_code(void);
+const char *sj_error_name(sj_errcode code);
 
 /* ---------- logging ---------- */
 
@@ -23,6 +43,16 @@ extern int sj_verbose; /* 0 quiet, 1 normal, 2 debug */
 extern int sj_trace;   /* log every USB transfer to stderr */
 void sj_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void sj_debug(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+/* ---------- machine-readable output (--json) ---------- */
+
+extern int sj_json;                   /* JSON lines on stdout instead of text */
+extern const char *sj_progress_step;  /* optional "step" field, e.g. calibration dark/white */
+/* Progress event; phase is "homing", "capture", "parking" or "decode".
+ * percent < 0 / eta_s < 0 are omitted. Throttled to changes of the whole percent. */
+void sj_progress(const char *phase, double percent, double eta_s);
+/* Writes s as a JSON string literal (with quotes) to f. */
+void sj_json_str(FILE *f, const char *s);
 
 /* ---------- cancellation (SIGINT / SIGTERM) ---------- */
 
@@ -110,6 +140,7 @@ typedef struct {
 typedef struct {
     int width, height;
     long received_bytes;
+    int complete;          /* 0 when the data stream ended early (shorter image) */
 } sj_scan_result;
 
 void sj_scan_options_default(sj_scan_options *o);

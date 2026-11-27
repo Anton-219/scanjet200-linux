@@ -240,9 +240,7 @@ int sj_program_run_init(const sj_mode *mode, uint32_t line_count, uint32_t feed_
         case OP_CO:
             if (o->request != 0x04 && o->request != 0x0c) break;
             if (sj_control_out(o->request, o->value, o->index, p.blobs + o->offset, (uint16_t)o->length) != 0) {
-                char msg[512];
-                snprintf(msg, sizeof(msg), "%s", sj_error());
-                sj_set_error("replay op %d (control out): %s", k, msg);
+                sj_wrap_error("replay op %d (control out)", k);
                 rc = -1;
             }
             break;
@@ -253,9 +251,7 @@ int sj_program_run_init(const sj_mode *mode, uint32_t line_count, uint32_t feed_
             break;
         case OP_BO:
             if (sj_bulk_write(p.blobs + o->offset, o->length) != 0) {
-                char msg[512];
-                snprintf(msg, sizeof(msg), "%s", sj_error());
-                sj_set_error("replay op %d (bulk out): %s", k, msg);
+                sj_wrap_error("replay op %d (bulk out)", k);
                 rc = -1;
             }
             break;

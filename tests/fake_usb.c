@@ -10,6 +10,8 @@
  *      FAKE_PATTERN white | page (default page)
  *      FAKE_LOG=1 (print LINCNT/FEEDL at capture start)
  *      FAKE_SCAN_LOG=path (append one line per capture: lines lamp feed)
+ *      FAKE_FAIL not_found | busy | access (opening the scanner fails like that)
+ *      FAKE_SHORT=1 (the data stream stops at half the frame)
  */
 #include "scanjet_usb.h"
 
@@ -30,7 +32,23 @@ static int spl = 2580;
 static int white_sheet = 0;
 static int lamp_on_at_start = 1;
 
-const char *scanjet_usb_last_error(void) { return "fake error"; }
+static int g_kind = SCANJET_USB_OK;
+static const char *g_msg = "fake error";
+
+const char *scanjet_usb_last_error(void) { return g_msg; }
+int scanjet_usb_last_kind(void) { return g_kind; }
+
+/* FAKE_FAIL: make find/open fail with a given error class */
+static int fake_fail(void)
+{
+    const char *f = getenv("FAKE_FAIL");
+    if (!f || !*f) return 0;
+    if (!strcmp(f, "not_found")) g_kind = SCANJET_USB_ERR_NOT_FOUND, g_msg = "HP Scanjet 200 not found (03f0:1c05)";
+    else if (!strcmp(f, "busy")) g_kind = SCANJET_USB_ERR_BUSY, g_msg = "scanner is busy: another process has it open";
+    else if (!strcmp(f, "access")) g_kind = SCANJET_USB_ERR_ACCESS, g_msg = "no permission to open the HP Scanjet 200";
+    else return 0;
+    return 1;
+}
 int scanjet_usb_is_timeout(int code) { return code == ERR_TIMEOUT; }
 
 int scanjet_usb_init(void)
@@ -47,6 +65,7 @@ void scanjet_usb_exit(void) { g_open = 0; }
 int scanjet_usb_find(ScanjetDeviceInfo *info)
 {
     memset(info, 0, sizeof(*info));
+    if (fake_fail() && g_kind != SCANJET_USB_ERR_BUSY) return -1;
     info->vendor_id = SCANJET_VID;
     info->product_id = SCANJET_PID;
     info->bcd_device = 0x0100;
@@ -64,6 +83,7 @@ const char *scanjet_usb_info_serial(const ScanjetDeviceInfo *i) { return i->seri
 
 int scanjet_usb_open(void)
 {
+    if (fake_fail()) return -1;
     g_open = 1;
     return 0;
 }
@@ -183,6 +203,7 @@ int scanjet_usb_bulk_in(uint8_t endpoint, uint8_t *data, int length, int *transf
     *transferred = 0;
     if (!g_open) return -1;
     if (!scanning || pending <= 0 || produced >= frame_bytes) return ERR_TIMEOUT;
+    if (getenv("FAKE_SHORT") && produced >= frame_bytes / 2) return 0; /* empty read: stream ended */
     long n = length;
     if (n > pending) n = pending;
     if (n > frame_bytes - produced) n = frame_bytes - produced;

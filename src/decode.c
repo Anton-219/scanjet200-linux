@@ -426,7 +426,7 @@ int sj_decode_to_png(const sj_decoder *d, const char *raw_path, const char *png_
         }
         if (!got_row) break;
         if (sj_cancel_requested) {
-            sj_set_error("cancelled");
+            sj_fail(SJ_E_CANCELLED, "cancelled");
             rc = -1;
             break;
         }
@@ -479,6 +479,7 @@ int sj_decode_to_png(const sj_decoder *d, const char *raw_path, const char *png_
                 break;
             }
             written++;
+            if (expected_rows > 0) sj_progress("decode", 100.0 * written / expected_rows, -1);
             if (expected_rows > 0 && written >= expected_rows) break;
         }
         memset(accum, 0, (size_t)out_w * acc_ch * sizeof(uint32_t));

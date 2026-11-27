@@ -9,7 +9,8 @@
 #   -- ...     options for `scanjet200 scan` (default: --dpi 300 --mode gray)
 #
 # stdout: only the path of the PDF, so other programs can call this script.
-# Progress and errors go to stderr. Exit code != 0 on failure or Ctrl-C.
+# Progress and errors go to stderr. If a page fails, the exit code is the one
+# from scanjet200 (3 not found, 4 busy, …, 130 cancelled; see docs/interface.md).
 #
 # env: SCANJET200   scanner binary (default: scanjet200 from PATH)
 #      SCAN_OPTS    default scan options
@@ -25,7 +26,7 @@ while [ $# -gt 0 ]; do
         -n) pages=${2:?-n needs a value}; shift 2 ;;
         -o) out=${2:?-o needs a value}; shift 2 ;;
         --) shift; SCAN_OPTS="$*"; break ;;
-        -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "scan-to-pdf: unknown option $1" >&2; exit 2 ;;
     esac
 done
