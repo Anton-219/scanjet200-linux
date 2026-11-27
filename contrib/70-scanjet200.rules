@@ -1,8 +1,8 @@
-# HP Scanjet 200 (03f0:1c05)
+# HP Scanjet 200 (03f0:1c05) — access for non-root users.
 #
-# On the Proxmox HOST, for an unprivileged LXC whose root maps to host uid 100000:
-#   only container-root gets the device, nobody else on the host.
-SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="03f0", ATTR{idProduct}=="1c05", OWNER="100000", MODE="0600"
+#   uaccess : the user logged in at the local seat (desktop) gets access
+#   scanner : members of the "scanner" group get access (headless / servers)
+#             create it if needed:  groupadd -f scanner && usermod -aG scanner <user>
 #
-# Inside a VM / bare metal instead: give the "scanner" group access.
-# SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="03f0", ATTR{idProduct}=="1c05", GROUP="scanner", MODE="0660"
+# Install:  cp 70-scanjet200.rules /etc/udev/rules.d/ && udevadm control --reload && udevadm trigger
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="03f0", ATTR{idProduct}=="1c05", GROUP="scanner", MODE="0660", TAG+="uaccess"

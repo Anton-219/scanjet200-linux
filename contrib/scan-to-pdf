@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Scan one or more pages with scanjet200 into a single PDF (lossless, via img2pdf).
+#
+#   scan-to-pdf [-n PAGES] [-o FILE.pdf] [-- scanjet200 scan options]
+#
+#   -n PAGES   number of pages (default 1); asks for Enter between pages,
+#              so more than one page needs a terminal
+#   -o FILE    output PDF (default ./scan_<date>_<time>.pdf)
+#   -- ...     options for `scanjet200 scan` (default: --dpi 300 --mode gray)
+#
+# stdout: only the path of the PDF, so other programs can call this script.
+# Progress and errors go to stderr. Exit code != 0 on failure or Ctrl-C.
+#
+# env: SCANJET200   scanner binary (default: scanjet200 from PATH)
+#      SCAN_OPTS    default scan options
+#      TMPDIR       scratch space for the page images
+set -euo pipefail
+
+SCANJET200=${SCANJET200:-scanjet200}
+SCAN_OPTS=${SCAN_OPTS:---dpi 300 --mode gray}
+pages=1
+out=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -n) pages=${2:?-n needs a value}; shift 2 ;;
+        -o) out=${2:?-o needs a value}; shift 2 ;;
+        --) shift; SCAN_OPTS="$*"; break ;;
+        -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "scan-to-pdf: unknown option $1" >&2; exit 2 ;;
+    esac
+done
+
+case "$pages" in ''|*[!0-9]*|0) echo "scan-to-pdf: -n must be a positive number" >&2; exit 2 ;; esac
+out=${out:-scan_$(date +%Y-%m-%d_%H%M%S).pdf}
+case "$out" in *.pdf|*.PDF) ;; *) echo "scan-to-pdf: output must end in .pdf" >&2; exit 2 ;; esac
+command -v img2pdf >/dev/null || { echo "scan-to-pdf: img2pdf missing (apt install img2pdf)" >&2; exit 1; }
+if [ "$pages" -gt 1 ] && ! { : </dev/tty; } 2>/dev/null; then
+    echo "scan-to-pdf: more than one page needs a terminal to wait for page changes" >&2
+    exit 2
+fi
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/scan-to-pdf.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+for i in $(seq 1 "$pages"); do
+    if [ "$i" -gt 1 ]; then
+        read -r -p "page $i/$pages: put it on the glass, Enter to scan (Ctrl-C to stop) " _ </dev/tty >&2
+    fi
+    echo "scanning page $i/$pages" >&2
+    # scanjet200 prints the PNG path on stdout; keep our stdout for the PDF path only
+    # shellcheck disable=SC2086
+    "$SCANJET200" scan $SCAN_OPTS -o "$work/page-$(printf %03d "$i").png" >&2
+done
+
+img2pdf "$work"/page-*.png -o "$work/out.pdf"
+# write next to the target, then rename: a watcher never sees a half-written file
+tmp_out="$(dirname -- "$out")/.$(basename -- "$out").part"
+cp "$work/out.pdf" "$tmp_out"
+mv "$tmp_out" "$out"
+echo "$out"

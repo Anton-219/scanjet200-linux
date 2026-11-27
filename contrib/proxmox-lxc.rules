@@ -1,0 +1,6 @@
+# HP Scanjet 200 (03f0:1c05) — for the Proxmox HOST, passing the scanner to an
+# unprivileged LXC. Container root is host uid 100000 (default idmap): only
+# container root gets the device, nobody else on the host. See docs/proxmox-lxc.md.
+#
+# Install on the host as /etc/udev/rules.d/70-scanjet200.rules
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="03f0", ATTR{idProduct}=="1c05", OWNER="100000", MODE="0600"

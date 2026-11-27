@@ -24,7 +24,7 @@ test: scanjet200 scanjet200-fake
 
 install: scanjet200
 	install -Dm755 scanjet200 $(DESTDIR)$(PREFIX)/bin/scanjet200
-	install -Dm755 contrib/scan-to-paperless $(DESTDIR)$(PREFIX)/bin/scan-to-paperless
+	install -Dm755 contrib/scan-to-pdf $(DESTDIR)$(PREFIX)/bin/scan-to-pdf
 	install -d $(DESTDIR)$(DATADIR)
 	install -m644 data/hp_*.txt data/hp_*.bin $(DESTDIR)$(DATADIR)/
 	install -d -m755 $(DESTDIR)/var/lib/scanjet200

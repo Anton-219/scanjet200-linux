@@ -1,91 +1,131 @@
 # scanjet200-linux
 
-Linux-Treiber und Kommandozeilentool für den **HP Scanjet 200** (L2734A, USB `03f0:1c05`, Genesys GL848+), mit einem Skript, das Scans an Paperless-ngx übergibt.
+Linux user-space driver and command-line tool for the **HP Scanjet 200**
+flatbed scanner (L2734A, USB `03f0:1c05`, Genesys GL848+). Neither SANE nor
+HPLIP support this scanner.
 
-Der Code ist eine C-Portierung des Kerns von [kropochev/scanjet200](https://github.com/kropochev/scanjet200), einem macOS-Treiber unter MIT-Lizenz. Dessen Autor hat das USB-Protokoll aus Mitschnitten des Windows-Treibers rekonstruiert. Der Commit, auf dem diese Portierung basiert, steht in `UPSTREAM_COMMIT`. Die Protokolldaten in `data/` (`hp_<dpi>.txt` und `.bin`) sind unverändert übernommen.
+It is a C port of the core of [kropochev/scanjet200](https://github.com/kropochev/scanjet200),
+a macOS driver whose author reconstructed the USB protocol from captures of the
+Windows driver. The upstream commit this port is based on is in
+`UPSTREAM_COMMIT`. The protocol data in `data/` (`hp_<dpi>.txt` and `.bin`) is
+copied unchanged.
 
-**Stand:** Gegen einen simulierten Scanner (`make test`) laufen Erfassung, Kalibrierung und Dekodierung durch. **Unter Linux an echter Hardware ist das noch nicht getestet.**
+No kernel module is involved: `scanjet200` talks to the scanner through
+libusb. It is a standalone tool, not a SANE backend, so other scanning
+applications do not see the scanner.
 
-## Bauen
+> **Status:** tested end-to-end against a simulated scanner (`make test`).
+> **Not yet tested on real hardware under Linux.** Reports welcome.
+
+## Build
 
 ```bash
-apt install build-essential pkg-config libusb-1.0-0-dev zlib1g-dev img2pdf
+apt install build-essential pkg-config libusb-1.0-0-dev zlib1g-dev
 make
-make test          # optional, braucht python3-numpy und python3-pil
-make install       # /usr/local/bin/scanjet200, scan-to-paperless und data/
+make test       # optional; needs python3-numpy, python3-pil (img2pdf for the PDF test)
+make install    # /usr/local/bin/scanjet200, scan-to-pdf, /usr/local/share/scanjet200/
 ```
 
-## Proxmox: Scanner an einen unprivilegierten LXC durchreichen
+At run time only `libusb-1.0-0` and `zlib1g` are needed. `./scanjet200` also
+works uninstalled from the source tree; it finds `data/` next to itself.
+`scanjet200 selftest` checks that the replay programs load, without a scanner.
 
-Auf dem **Host**:
+## Permissions
+
+As root it works out of the box. For a normal user, install the udev rule:
 
 ```bash
-cp contrib/70-scanjet200.rules /etc/udev/rules.d/
+make install-udev                       # /etc/udev/rules.d/70-scanjet200.rules
 udevadm control --reload && udevadm trigger
+groupadd -f scanner && usermod -aG scanner "$USER"   # headless; log in again
 ```
 
-Die Regel gibt das Gerät nur an uid 100000, das ist root im Container.
+The rule gives access to the user at the local seat (`uaccess`) and to the
+`scanner` group. For an unprivileged Proxmox container see
+[docs/proxmox-lxc.md](docs/proxmox-lxc.md).
 
-In `/etc/pve/lxc/<id>.conf` ergänzen:
+## First steps on the device
 
-```
-lxc.cgroup2.devices.allow: c 189:* rwm
-lxc.mount.entry: /dev/bus/usb dev/bus/usb none bind,optional,create=dir
-```
-
-Eingebunden wird der ganze Ordner, weil sich die Gerätenummer bei jedem Neu-Einstecken ändert. Danach den Container neu starten. Findet libusb das Gerät im Container nicht über sysfs, öffnet `scanjet200` es direkt über `/dev/bus/usb`.
-
-## Erste Schritte am echten Gerät
-
-Halte dich an diese Reihenfolge und brich ab, sobald ein Schritt seltsam aussieht:
+Go in this order and stop as soon as something looks wrong:
 
 ```bash
-scanjet200 list                        # wird der Scanner gefunden?
-scanjet200 status                      # Register lesbar? Schlitten "home"?
-scanjet200 scan --height 30 -o t.png   # kurzer Teststreifen, 30 mm
-scanjet200 calibrate                   # sauberes weißes A4-Blatt, Deckel zu
-scanjet200 scan -o seite.png           # A4, 300 dpi, Farbe
-scanjet200 scan --mode gray -o s.png   # Graustufen, gut für OCR
+scanjet200 list                        # is the scanner found?        (no motor)
+scanjet200 status                      # registers readable, carriage home? (no motor)
+scanjet200 scan --height 30 -o t.png   # short 30 mm test strip
+scanjet200 calibrate                   # clean white A4 sheet, lid closed
+scanjet200 scan -o page.png            # A4, 300 dpi, colour
+scanjet200 scan --mode gray -o p.png   # grayscale, good for OCR
 ```
 
-- **Strg-C** bricht ab und fährt den Schlitten zurück. Ein zweites Strg-C beendet sofort, das sollte man vermeiden.
-- Fährt der Schlitten an den Anschlag oder macht er ungewöhnliche Geräusche: **USB-Kabel ziehen**. Danach mit `scanjet200 home` zurückholen.
-- Klappt etwas nicht, die Ausgabe von `scanjet200 -v --trace scan --height 30 -o t.png 2> trace.log` aufheben. Die ersten paar hundert Zeilen reichen zur Analyse.
+- **Ctrl-C** cancels and returns the carriage home. A second Ctrl-C exits at
+  once and leaves the carriage where it is; run `scanjet200 home` afterwards.
+- A normal pass is a steady whirr, then a faster return. If the motor
+  **rattles or grinds**, or the carriage hits the end of its travel:
+  **unplug the USB cable** (and the power supply, if your unit has one).
+  All chip state is volatile, nothing is written permanently.
+  Then bring the carriage back with `scanjet200 home`.
+- If something fails, keep the output of
+  `scanjet200 -v --trace scan --height 30 -o t.png 2> trace.log`; the first
+  few hundred lines are enough to analyse.
 
-Die Kalibrierung gilt pro Hardware-Durchgang (300, 600, 1200, 2400 dpi). Der 300-dpi-Durchgang deckt auch 75, 100 und 150 dpi ab, der 600er auch 200 dpi. Die Profile liegen in `/var/lib/scanjet200/` (als root) und lassen sich mit `SCANJET_STATE_DIR` woanders hinlegen.
+## Scanning
 
-## Paperless
-
-```bash
-cp contrib/scanjet200.conf.example /etc/scanjet200.conf   # Ziel eintragen
-scan-to-paperless                     # eine Seite
-scan-to-paperless -n 3 -t Mietvertrag # drei Seiten als ein PDF
-```
-
-Ziel ist entweder der Consume-Ordner von Paperless (als Bind-Mount) oder die REST-API mit Token.
-
-## Optionen von `scan`
-
-| Option | Werte |
+| Option | Values |
 |---|---|
-| `-o` | Ausgabedatei `.png` |
-| `--dpi` | 75 100 150 200 300 600 1200 2400 |
-| `--mode` | `color`, `gray`, `text` (reines Schwarz/Weiß) |
+| `-o` | output file, `.png` |
+| `--dpi` | 75 100 150 200 300 600 1200 2400 (default 300) |
+| `--mode` | `color`, `gray`, `text` (pure black and white) |
 | `--size` | `a4`, `letter` |
-| `--height` | nur die obersten N mm |
-| `--no-shading`, `--gamma`, `--feed`, `--keep-raw` | Diagnose |
+| `--height` | only the top N mm |
+| `--no-shading`, `--gamma`, `--keep-raw` | diagnostics |
+| `--feed` | carriage feed override. Unbounded, so leave it alone unless you know why |
 
-## Aufbau
+300 dpi is right for documents. Higher resolutions are slow and need large
+scratch space next to the output, since the 16-bit sensor dump is written to
+disk before decoding: about 54 MB for A4 at 300 dpi, 3.5 GB at 2400 dpi.
 
-| Datei | Inhalt |
+**Calibration** is per hardware pass (300, 600, 1200, 2400 dpi). The 300 dpi
+pass also serves 75, 100 and 150 dpi, the 600 dpi pass serves 200 dpi.
+Profiles live in `/var/lib/scanjet200/` (root) or
+`~/.local/share/scanjet200/`, overridable with `SCANJET_STATE_DIR`. Without a
+profile, scans show vertical bands.
+
+## Scanning to PDF
+
+`scan-to-pdf` scans one or more pages and combines them losslessly into one
+PDF with [img2pdf](https://gitlab.mister-muffin.de/josch/img2pdf)
+(`apt install img2pdf`):
+
+```bash
+scan-to-pdf                              # one page, ./scan_<date>_<time>.pdf
+scan-to-pdf -n 3 -o contract.pdf         # three pages, waits for Enter between pages
+scan-to-pdf -o x.pdf -- --dpi 300 --mode color
+```
+
+It prints only the PDF path on stdout and everything else on stderr, so other
+programs can call it. The PDF contains images only; for a searchable text
+layer run e.g. `ocrmypdf` on it afterwards.
+
+## Layout
+
+| File | Contents |
 |---|---|
-| `src/scanjet_usb.c`, `src/scanjet_png.c` | aus dem Original übernommen, angepasst für Linux |
-| `src/device.c` | Register-Zugriff (GL848: Lesen über 0x8e und Index 0x22+addr<<8, Schreiben über 0x83) |
-| `src/program.c` | spielt die Windows-Mitschnitte ab, ändert LINCNT, FEEDL und Lampe |
-| `src/engine.c` | Ablauf: Schlitten nach Hause, Init, Datenstrom, Parken, Kalibrieren |
-| `src/decode.c` | Spiegelung, Zwei-Punkt-Shading, Downsampling, sRGB, PNG |
-| `tests/fake_usb.c` | simulierter Scanner für `make test` |
+| `src/scanjet_usb.c`, `src/scanjet_png.c` | taken from upstream, adapted for Linux (plus `/dev/bus/usb` fallback) |
+| `src/device.c` | register access (GL848: read via 0x8e and index 0x22+addr<<8, write via 0x83) |
+| `src/program.c` | replays the Windows captures, patching LINCNT, FEEDL and lamp |
+| `src/engine.c` | sequence: carriage home, init, data stream, park, calibrate |
+| `src/decode.c` | un-mirroring, two-point shading, downsampling, sRGB, PNG |
+| `src/main.c` | command line |
+| `contrib/` | `scan-to-pdf`, udev rules |
+| `tests/fake_usb.c` | simulated scanner for `make test` |
 
-## Lizenz
+Newer protocol fixes from upstream can usually be picked up by copying the
+files in `data/` and comparing against `ScanEngine.swift`, `HPProgram.swift`
+and `GenesysDevice.swift`.
 
-MIT. Siehe `LICENSE` (Portierung) und `LICENSE.upstream` (kropochev/scanjet200).
+## Credits and license
+
+The protocol work is by Kropochev Aleksandr ([kropochev/scanjet200](https://github.com/kropochev/scanjet200)).
+The Linux port was written with the help of Claude, an AI model by Anthropic.
+
+MIT, see `LICENSE`.

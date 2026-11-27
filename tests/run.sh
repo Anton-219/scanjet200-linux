@@ -46,6 +46,15 @@ check "no raw scratch left behind" "! ls $OUT/*.raw16 2>/dev/null | grep -q ."
 $BIN -q scan --keep-raw -o "$OUT/keep.png"
 check "--keep-raw keeps the CIS dump" "[ -s $OUT/keep.raw16 ]"
 
+echo "scan-to-pdf"
+if command -v img2pdf >/dev/null; then
+    pdf_out=$(SCANJET200="$PWD/$BIN" contrib/scan-to-pdf -o "$OUT/doc.pdf" -- -q --height 40 2>/dev/null </dev/null)
+    check "PDF written, stdout is only its path" "[ \"$pdf_out\" = $OUT/doc.pdf ] && head -c4 $OUT/doc.pdf | grep -q '%PDF'"
+    check "several pages without a terminal are refused" "! SCANJET200=$PWD/$BIN setsid contrib/scan-to-pdf -n 2 -o $OUT/x.pdf </dev/null >/dev/null 2>&1"
+else
+    echo "  skip img2pdf not installed"
+fi
+
 echo "image checks"
 python3 -I tests/check_images.py "$OUT" && ok "image geometry and calibration" || bad "image geometry and calibration"
 
