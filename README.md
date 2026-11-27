@@ -61,7 +61,7 @@ scanjet200 scan --mode gray -o p.png   # grayscale, good for OCR
   once and leaves the carriage where it is; run `scanjet200 home` afterwards.
 - A normal pass is a steady whirr, then a faster return. If the motor
   **rattles or grinds**, or the carriage hits the end of its travel:
-  **unplug the USB cable** (and the power supply, if your unit has one).
+  **unplug the USB cable** (the scanner is USB-powered, so that stops the motor).
   All chip state is volatile, nothing is written permanently.
   Then bring the carriage back with `scanjet200 home`.
 - If something fails, keep the output of
