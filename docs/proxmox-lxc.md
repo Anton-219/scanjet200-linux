@@ -38,6 +38,43 @@ Build and use as described in the [README](../README.md), as root (container
 root is the uid that owns the device). `scanjet200 list` should find the
 scanner.
 
+## A non-root user or service in the container
+
+To run `scanjet200` as a normal user inside the container (for example a
+service with its own system user, which keeps the blast radius small), give
+the device node to a **group** instead of container root.
+
+In the container, create the group and add the user:
+
+```bash
+groupadd --gid 1001 scanner              # any free gid
+usermod -aG scanner <user>
+```
+
+On the host, use the group variant of the rule in `contrib/proxmox-lxc.rules`
+instead of the `OWNER` line. The host gid is 100000 + the container gid with
+the default id mapping, so 101001 for gid 1001:
+
+```
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="03f0", ATTR{idProduct}=="1c05", GROUP="101001", MODE="0660"
+```
+
+```bash
+udevadm control --reload && udevadm trigger
+ls -ln /dev/bus/usb/*/* | grep 101001    # host: the scanner node, group 101001, crw-rw----
+sudo -u <user> scanjet200 list           # container: accessible
+```
+
+Only members of that container group can open the scanner. Container root
+can no longer open it either: the node's owner (host root) is not mapped into
+the container, so root's override of file permissions does not apply. For
+tests as root, run `sudo -u <user> scanjet200 …` or add root to the group.
+With a custom `lxc.idmap`, use the host gid that the container gid maps to.
+
+A non-root user keeps its calibration profiles in `~/.local/share/scanjet200`.
+For a service without a home directory, set `SCANJET_STATE_DIR`, for example
+to `/var/lib/scanjet200` owned by that user.
+
 If libusb cannot enumerate devices in the container (no usable sysfs or
 udev), `scanjet200` falls back to scanning `/dev/bus/usb` itself and opening
 the node directly. If it reports *found in /dev/bus/usb but not writable*, the

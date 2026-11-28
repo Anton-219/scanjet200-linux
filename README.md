@@ -42,7 +42,8 @@ groupadd -f scanner && usermod -aG scanner "$USER"   # headless; log in again
 
 The rule gives access to the user at the local seat (`uaccess`) and to the
 `scanner` group. For an unprivileged Proxmox container see
-[docs/proxmox-lxc.md](docs/proxmox-lxc.md).
+[docs/proxmox-lxc.md](docs/proxmox-lxc.md); it also covers access for a
+non-root user or service inside the container.
 
 ## First steps on the device
 

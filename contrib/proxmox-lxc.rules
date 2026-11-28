@@ -4,3 +4,9 @@
 #
 # Install on the host as /etc/udev/rules.d/70-scanjet200.rules
 SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="03f0", ATTR{idProduct}=="1c05", OWNER="100000", MODE="0600"
+#
+# Variant for a NON-ROOT user or service in the container: give the node to a
+# group instead. Host gid = 100000 + container gid (default idmap), e.g. 101001
+# for "groupadd --gid 1001 scanner" in the container. Use this line INSTEAD of
+# the one above (see docs/proxmox-lxc.md, "A non-root user or service"):
+# SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="03f0", ATTR{idProduct}=="1c05", GROUP="101001", MODE="0660"
