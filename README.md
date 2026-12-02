@@ -14,8 +14,28 @@ No kernel module is involved: `scanjet200` talks to the scanner through
 libusb. It is a standalone tool, not a SANE backend, so other scanning
 applications do not see the scanner.
 
-> **Status:** tested end-to-end against a simulated scanner (`make test`).
-> **Not yet tested on real hardware under Linux.** Reports welcome.
+> **Status:** tested end-to-end against a simulated scanner (`make test`) and
+> in daily use with one Scanjet 200 on Debian 13 (300 dpi, calibrated).
+> Other resolutions and setups: reports welcome.
+
+## Install a release (Debian 13, amd64)
+
+Each [release](https://github.com/Anton-219/scanjet200-linux/releases) has a
+prebuilt archive with the same files as `make install`, built and tested on
+Debian 13:
+
+```bash
+apt install libusb-1.0-0 zlib1g
+wget https://github.com/Anton-219/scanjet200-linux/releases/latest/download/scanjet200-linux-amd64.tar.gz
+wget https://github.com/Anton-219/scanjet200-linux/releases/latest/download/SHA256SUMS
+sha256sum -c SHA256SUMS
+tar -xzf scanjet200-linux-amd64.tar.gz -C /    # /usr/local/bin, /usr/local/share/scanjet200
+scanjet200 selftest
+```
+
+The udev rules are in `/usr/local/share/scanjet200/udev/` (see
+[Permissions](#permissions)). For another distribution or architecture, build
+from source.
 
 ## Build
 
@@ -30,12 +50,17 @@ At run time only `libusb-1.0-0` and `zlib1g` are needed. `./scanjet200` also
 works uninstalled from the source tree; it finds `data/` next to itself.
 `scanjet200 selftest` checks that the replay programs load, without a scanner.
 
+Releases: raise `SJ_VERSION` in `src/main.c` and push a matching tag
+(`v0.3.0`). The `build` workflow tests, runs `make dist` and publishes the
+archive and `SHA256SUMS`.
+
 ## Permissions
 
 As root it works out of the box. For a normal user, install the udev rule:
 
 ```bash
 make install-udev                       # /etc/udev/rules.d/70-scanjet200.rules
+# from a release: cp /usr/local/share/scanjet200/udev/70-scanjet200.rules /etc/udev/rules.d/
 udevadm control --reload && udevadm trigger
 groupadd -f scanner && usermod -aG scanner "$USER"   # headless; log in again
 ```

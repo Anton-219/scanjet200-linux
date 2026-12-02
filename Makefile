@@ -29,11 +29,35 @@ install: scanjet200
 	install -m644 data/hp_*.txt data/hp_*.bin $(DESTDIR)$(DATADIR)/
 	install -d -m755 $(DESTDIR)/var/lib/scanjet200
 
+# Release archive: the files of `make install` below usr/local, to unpack with
+# `tar -xzf scanjet200-linux-<arch>.tar.gz -C /`. Files only, no directory
+# entries, so unpacking never changes the owner or mode of existing directories.
+VERSION := $(shell sed -n 's/^\#define SJ_VERSION "\(.*\)"/\1/p' src/main.c)
+ARCH    ?= $(shell dpkg --print-architecture 2>/dev/null || uname -m)
+DIST    := dist/scanjet200-linux-$(ARCH).tar.gz
+STAGE   := dist/root
+
+version:
+	@echo $(VERSION)
+
+dist: scanjet200
+	rm -rf dist
+	$(MAKE) --no-print-directory install DESTDIR=$(CURDIR)/$(STAGE) PREFIX=/usr/local
+	rm -r $(STAGE)/var
+	strip $(STAGE)/usr/local/bin/scanjet200
+	install -Dm644 -t $(STAGE)/usr/local/share/scanjet200/udev contrib/70-scanjet200.rules contrib/proxmox-lxc.rules
+	install -Dm644 -t $(STAGE)/usr/local/share/doc/scanjet200 README.md LICENSE UPSTREAM_COMMIT docs/*.md
+	cd $(STAGE) && find . -type f | sed 's|^\./||' | LC_ALL=C sort > ../files
+	tar -czf $(DIST) -C $(STAGE) --no-recursion --owner=0 --group=0 --numeric-owner \
+		--mtime=@$${SOURCE_DATE_EPOCH:-$$(git log -1 --format=%ct 2>/dev/null || date +%s)} -T dist/files
+	cd dist && sha256sum $(notdir $(DIST)) > SHA256SUMS
+	@echo "$(DIST) ($(VERSION))"
+
 install-udev:
 	install -Dm644 contrib/70-scanjet200.rules $(DESTDIR)/etc/udev/rules.d/70-scanjet200.rules
 
 clean:
 	rm -f scanjet200 scanjet200-fake
-	rm -rf tests/out
+	rm -rf tests/out dist
 
-.PHONY: all test install install-udev clean
+.PHONY: all test install install-udev version dist clean

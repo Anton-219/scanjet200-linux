@@ -2,3 +2,4 @@ scanjet200
 scanjet200-fake
 tests/out/
 *.o
+dist/
