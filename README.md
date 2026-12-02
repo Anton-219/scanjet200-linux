@@ -50,9 +50,9 @@ At run time only `libusb-1.0-0` and `zlib1g` are needed. `./scanjet200` also
 works uninstalled from the source tree; it finds `data/` next to itself.
 `scanjet200 selftest` checks that the replay programs load, without a scanner.
 
-Releases: raise `SJ_VERSION` in `src/main.c` and push a matching tag
-(`v0.3.0`). The `build` workflow tests, runs `make dist` and publishes the
-archive and `SHA256SUMS`.
+Releases: raise `SJ_VERSION` in `src/main.c`, then push a matching tag
+(`v0.3.0`) or publish a release with that new tag on GitHub. The `build`
+workflow tests, runs `make dist` and attaches the archive and `SHA256SUMS`.
 
 ## Permissions
 

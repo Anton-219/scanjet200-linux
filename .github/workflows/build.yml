@@ -1,5 +1,6 @@
-# Build and test on every push and pull request. A tag vX.Y.Z also publishes a
-# GitHub release with the binary archive (see `make dist`).
+# Build and test on every push and pull request. A tag vX.Y.Z, pushed or created
+# with a release on GitHub, also attaches the binary archive (see `make dist`)
+# to the release vX.Y.Z, creating the release if there is none yet.
 name: build
 
 on:
@@ -7,6 +8,8 @@ on:
     branches: ["**"]
     tags: ["v*"]
   pull_request:
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -55,6 +58,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --title "scanjet200 $GITHUB_REF_NAME" --generate-notes \
-            scanjet200-linux-*.tar.gz SHA256SUMS
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
+              scanjet200-linux-*.tar.gz SHA256SUMS
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --title "scanjet200 $GITHUB_REF_NAME" --generate-notes \
+              scanjet200-linux-*.tar.gz SHA256SUMS
+          fi
