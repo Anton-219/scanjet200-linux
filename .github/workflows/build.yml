@@ -48,6 +48,11 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    # A release made on GitHub with a new tag fires both "push" (tag) and "release":
+    # one upload at a time, the second just replaces the same files.
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
